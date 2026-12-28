@@ -1,0 +1,118 @@
+<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Nova • Assistant local</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101319;color:#f5f4ed;font:16px/1.5 system-ui}main{max-width:900px;margin:auto;padding:26px 5%}header,nav,footer,.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header{justify-content:space-between}b{letter-spacing:3px}i{color:#bcf487;font-style:normal}small,label,p{color:#aab3c0}nav{margin:34px 0 24px;border-bottom:1px solid #323840;padding-bottom:14px}button,textarea{font:inherit;color:inherit;background:#1e242d;border:1px solid #333b47;border-radius:13px;padding:11px 15px}button{cursor:pointer;font-size:14px}button:hover{border-color:#bcf487}button.active,.go{background:#bcf487;color:#112210;font-weight:650}button:disabled{opacity:.5}textarea{width:100%;resize:vertical;margin:10px 0}h1{font-size:clamp(29px,5vw,47px);letter-spacing:-.05em;line-height:1.13;margin:36px 0 12px}article,pre{padding:16px 19px;border-radius:16px;background:#1b222a;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:14px 0}article.user{background:#28372d;margin-left:12%}article small{display:block;color:#bcf487;margin-bottom:6px}footer{justify-content:space-between}svg{width:100%;background:#191f27;border-radius:18px}pre:empty,svg:empty{display:none}label{font-size:14px}input{accent-color:#bcf487}#log{max-height:49vh;overflow:auto}summary{cursor:pointer;color:#bcf487}details{margin-top:24px}section{padding-bottom:30px}
+</style>
+<main><header><b><i>✳</i> NOVA</b><small id="state"></small></header>
+<nav><button class="active">Discussion</button><button>Itinéraire</button><button>Mémoire</button><button>Tests</button></nav>
+<section>
+<div id="hero"><h1>On commence par quoi ?</h1><p id="intro"></p>
+<div class="row"><button id="demo">Optimiser une tournée</button><button id="teach">Ajouter mes notes</button></div></div>
+<div id="log" aria-live="polite"></div>
+<textarea id="q" rows="3" maxlength="5000" placeholder="Pose une question…"></textarea>
+<footer><label><input id="review" type="checkbox"> Seconde lecture</label><button id="reset">Effacer le fil</button><button class="go" id="ask">Envoyer ↑</button></footer>
+<details><summary>Activer la discussion générale</summary><p>Sur PC, installe Python 3 et Ollama, puis lance <code>ollama pull qwen3:4b</code> dans un terminal. Décompresse la version complète de Nova et ouvre Lancer.cmd sous Windows. Garde sa fenêtre ouverte. La seconde lecture demande au même modèle de corriger son brouillon et peut doubler le délai.</p></details>
+</section>
+<section hidden><h1>Ta tournée optimale</h1><p>Un lieu par ligne, suivi de X et Z. Départ au premier lieu. De 2 à 15 points, terrain plat, déplacements en ligne droite, sans obstacle.</p>
+<textarea id="pts" rows="6">Capitale 0 0
+Port 720 -180
+Citadelle -480 380
+Marché 210 310
+Mine -660 -220
+Gare 400 -90</textarea>
+<footer><label><input id="loop" type="checkbox" checked> Retour au départ</label><button id="solve" class="go">Optimiser</button></footer>
+<pre id="result"></pre><svg id="map" viewBox="0 0 620 330"></svg></section>
+<section hidden><h1>Mes notes</h1><p>Une information par ligne. Nova retrouve les lignes proches de ta question par mots clés. Elles sont conservées en clair dans ce navigateur si le stockage est disponible. La version PC possède sa propre mémoire. Évite les données sensibles.</p>
+<textarea id="notes" rows="10" maxlength="80000" placeholder="Exemple fictif • La gare du port se trouve en X 120 et Z 580."></textarea>
+<footer><small id="saved"></small><button class="go" id="save">Enregistrer</button></footer><p>Utilise « /notes gare » dans la discussion pour consulter les extraits sans génération. Enregistrer les notes réinitialise les préférences apprises. Pour effacer la mémoire, vide le champ et enregistre.</p></section>
+<section hidden><h1>Banc d’essai</h1><p>Nova résout 100 cartes reproductibles de 3 à 8 lieux, avec et sans retour. Une seconde méthode énumère tous les ordres possibles et vérifie aussi le chemin rendu. Le test compare ensuite Nova à la stratégie du voisin le plus proche.</p><button class="go" id="bench">Lancer les 100 tests</button><pre id="stats"></pre><p>Ces tests évaluent le calcul d’itinéraires. Ils ne mesurent ni la qualité du dialogue ni les performances de ChatGPT.</p></section>
+</main><script>
+const $=id=>document.getElementById(id),tabs=[...document.querySelectorAll('nav button')];
+function show(n){tabs.forEach((b,i)=>{b.classList.toggle('active',n===i);document.querySelectorAll('section')[i].hidden=i!==n})}
+tabs.forEach((b,i)=>b.onclick=()=>show(i));$('demo').onclick=()=>show(1);$('teach').onclick=()=>show(2);
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
+function route(p,loop){
+ // Programmation dynamique de Held et Karp. Chaque bit désigne une destination hors départ.
+ const n=p.length,N=1<<(n-1),d=p.map(a=>p.map(b=>dist(a,b))),cost=new Float64Array(N*n).fill(Infinity),prev=new Int8Array(N*n);
+ cost[0]=0;
+ for(let s=0;s<N;s++)for(let i=0;i<n;i++){
+ let v=cost[s*n+i];if(v===Infinity)continue;
+ for(let j=1;j<n;j++){let bit=1<<(j-1);if(s&bit)continue;
+ let k=(s|bit)*n+j;if(v+d[i][j]<cost[k]){cost[k]=v+d[i][j];prev[k]=i}}
+ }
+ let s=N-1,end=0,total=Infinity;
+ for(let j=1;j<n;j++){let v=cost[s*n+j]+(loop?d[j][0]:0);if(v<total){end=j;total=v}}
+ let path=loop?[0]:[];while(s){path.unshift(end);let t=prev[s*n+end];s^=1<<(end-1);end=t}path.unshift(0);
+ return {total,path}
+}
+function parse(t){
+ let rows=t.trim().split(/\n/).filter(s=>s.trim());
+ if(rows.length<2||rows.length>15)throw Error('Indique de 2 à 15 lieux.');
+ return rows.map((s,i)=>{let m=s.trim().match(/^(.+?)\s+(-?\d{1,8})\s+(-?\d{1,8})$/);if(!m)throw Error('Ligne '+(i+1)+' invalide. Exemple : Port 300 -150');return {name:m[1],x:+m[2],z:+m[3]}})
+}
+function solve(){
+ let svg=$('map');svg.replaceChildren();
+ try{let p=parse($('pts').value),r=route(p,$('loop').checked),f=v=>v.toLocaleString('fr-FR',{maximumFractionDigits:2});
+ $('result').textContent=f(r.total)+' blocs au total\n'+r.path.map((j,i)=>(j+1)+' · '+p[j].name+(i?'  (+'+f(dist(p[r.path[i-1]],p[j]))+')':'')).join('\n');
+ let xs=p.map(a=>a.x),zs=p.map(a=>a.z),cx=(Math.max(...xs)+Math.min(...xs))/2,cz=(Math.max(...zs)+Math.min(...zs))/2,k=Math.min(560/Math.max(1,Math.max(...xs)-Math.min(...xs)),270/Math.max(1,Math.max(...zs)-Math.min(...zs)));
+ let xy=p.map(a=>[310+(a.x-cx)*k,165+(a.z-cz)*k]);
+ function draw(tag,attrs,t=''){let e=document.createElementNS(svg.namespaceURI,tag);for(let a in attrs)e.setAttribute(a,attrs[a]);e.textContent=t;svg.append(e)}
+ draw('polyline',{points:r.path.map(i=>xy[i].join(',')).join(' '),fill:'none',stroke:'#bcf487','stroke-width':3});
+ xy.forEach(([x,y],i)=>{draw('circle',{cx:x,cy:y,r:14,fill:i?'#dce6fa':'#bcf487'});draw('text',{x,y:y+5,'text-anchor':'middle',fill:'#101319'},i+1)})
+ }catch(e){$('result').textContent=e.message}
+}
+$('solve').onclick=solve;for(let id of ['pts','loop'])$(id).oninput=()=>{$('result').textContent='';$('map').replaceChildren()}
+$('bench').onclick=()=>{
+ let seed=71,rand=()=>((seed=Math.imul(seed,1664525)+1013904223>>>0)%1000),ok=0,wins=0;
+ for(let a=0;a<100;a++){
+ const p=Array.from({length:3+a%6},()=>({x:rand(),z:rand()})),loop=a%4<2,r=route(p,loop);
+ function brute(i,left){if(!left.length)return loop?dist(p[i],p[0]):0;
+ return Math.min(...left.map(j=>dist(p[i],p[j])+brute(j,left.filter(x=>x!==j))))}
+ let left=p.map((_,i)=>i).slice(1),best=brute(0,left),at=0,g=0;
+ while(left.length){left.sort((i,j)=>dist(p[at],p[i])-dist(p[at],p[j]));let j=left.shift();g+=dist(p[at],p[j]);at=j}
+ if(loop)g+=dist(p[at],p[0]);
+ let path=r.path,actual=path.slice(1).reduce((s,j,i)=>s+dist(p[path[i]],p[j]),0);
+ if(path[0]===0&&path.length===p.length+Number(loop)&&(!loop||path.at(-1)===0)&&new Set(path).size===p.length&&Math.abs(best-r.total)<1e-7&&Math.abs(best-actual)<1e-7)ok++;
+ if(g>r.total+1e-7)wins++;
+ }
+ $('stats').textContent=ok+'/100 trajets optimaux vérifiés.\n'+wins+'/100 trajets strictement plus courts qu’avec le voisin le plus proche.'
+}
+let memory='',examples=[],historyList=[];
+try{let d=JSON.parse(localStorage.getItem('nova1'));if(d){memory=d.memory;examples=d.examples}}catch{}
+$('notes').value=memory;
+function persist(){try{localStorage.setItem('nova1',JSON.stringify({memory,examples}));$('saved').textContent='Enregistré • '+examples.length+' exemples appris';return true}catch{$('saved').textContent='Stockage indisponible • session seulement';return false}}
+$('save').onclick=()=>{memory=$('notes').value;examples=[];persist()};
+const words=s=>[...new Set((s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').match(/[a-z0-9]+/g)||[]).filter(w=>!('le la les un une des de du dans au en ou et ma mon mes tu ce est quel quelle qui pour a se que je il'.split(' ').includes(w))))];
+function search(q){
+ const terms=words(q),rows=memory.split('\n').filter(s=>s.trim()).map(s=>({s,w:words(s)})),freq=terms.map(t=>rows.filter(r=>r.w.includes(t)).length);
+ for(let r of rows){
+ r.score=terms.reduce((v,t,i)=>v+(r.w.includes(t)?Math.log(1+rows.length/(1+freq[i])):0),0)/Math.sqrt(4+r.w.length);
+ // Classifieur par plus proche voisin sur les exemples explicitement validés.
+ for(let e of examples)if(e.s===r.s){let n=e.w.filter(t=>terms.includes(t)).length;
+ if(n)r.score+=5*n/Math.sqrt(terms.length*e.w.length)}
+ }
+ return rows.filter(r=>r.score>0).sort((a,b)=>b.score-a.score).slice(0,4)
+}
+const pc=location.origin==='http://127.0.0.1:17863';
+$('state').textContent=pc?'● Serveur local':'● Mode autonome';
+$('intro').textContent=pc?'Pose ta question à Qwen3 ou consulte tes notes avec /notes.':'Sans installation, je recherche des extraits de tes notes et je calcule tes trajets. Pour discuter librement, ouvre la version PC.';
+$('review').disabled=!pc;
+function bubble(title,s,user=false){$('hero').hidden=true;let a=document.createElement('article'),h=document.createElement('small');h.textContent=title;a.append(h,s);if(user)a.className='user';$('log').append(a);$('log').scrollTop=$('log').scrollHeight;return a}
+$('reset').onclick=()=>{historyList=[];$('log').replaceChildren();$('hero').hidden=false};
+$('ask').onclick=async()=>{
+ let q=$('q').value.trim();if(!q)return;$('q').value='';bubble('Toi',q,true);
+ let query=q.replace(/^\/notes\b/i,'').trim(),hits=search(query);
+ if(!pc||/^\/notes\b/i.test(q)){
+ if(!hits.length)bubble('Nova','Aucun extrait trouvé. Ajoute une note dans Mémoire ou essaie un autre mot clé.'+(pc?'':' Pour une discussion libre, ouvre la version PC.'));
+ for(let r of hits){let a=bubble('Extrait de ma mémoire',r.s),b=document.createElement('button');b.textContent='Privilégier cette note';b.onclick=()=>{
+ if(!memory.split('\n').includes(r.s)){b.textContent='Note supprimée';return}
+ examples=examples.filter(e=>e.w.join(' ')!==words(query).join(' ')).slice(-149);examples.push({s:r.s,w:words(query)});b.textContent=persist()?'Choix appris':'Appris pour cette session'};a.append(document.createElement('br'),b)}
+ $('log').scrollTop=$('log').scrollHeight;return}
+ $('ask').disabled=$('reset').disabled=true;let wait=bubble('Nova','Réflexion en cours…');
+ try{let res=await fetch('/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:q,notes:hits.map(r=>r.s).join('\n'),history:historyList.slice(-6),review:$('review').checked})});
+ let out=await res.text();wait.remove();bubble(res.ok?'Nova • Qwen3':'Connexion',out);
+ if(res.ok){historyList.push({role:'user',content:q},{role:'assistant',content:out});if(hits.length)bubble('Extraits proposés au modèle',hits.map(r=>r.s).join('\n').slice(0,3200))}
+ }catch{wait.remove();bubble('Nova','Connexion interrompue. Relance le serveur local.')}
+ finally{$('ask').disabled=$('reset').disabled=false}
+};
+$('q').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();$('ask').click()}};
+</script></html>
